@@ -19,6 +19,7 @@ import UserNotifications
     private let entry = NSTextField()
     private let title = NSTextField(labelWithString: "Timeglass")
     private let clock = NSTextField(labelWithString: "10:00")
+    private let ring = NSTextField(labelWithString: "")
     private let hint = NSTextField(labelWithString: "Enter to start · Esc to hide")
     private let settings = NSButton(title: "Notification settings…", target: nil, action: nil)
     private let center = UNUserNotificationCenter.current()
@@ -76,12 +77,12 @@ import UserNotifications
         content.addSubview(title)
         entry.frame = NSRect(x: 24, y: 75, width: 432, height: 57)
         entry.font = .systemFont(ofSize: 42, weight: .regular)
-        entry.placeholderString = "10m"
+        entry.placeholderString = "10m or 8:30"
         entry.isBordered = false
         entry.drawsBackground = false
         entry.focusRingType = .none
         entry.cell?.isScrollable = true
-        entry.setAccessibilityLabel("Timer duration")
+        entry.setAccessibilityLabel("Timer duration or clock time")
         content.addSubview(entry)
         clock.frame = entry.frame
         clock.font = .monospacedDigitSystemFont(ofSize: 44, weight: .regular)
@@ -92,14 +93,22 @@ import UserNotifications
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .secondaryLabelColor
         content.addSubview(hint)
-        settings.frame = NSRect(x: 22, y: 7, width: 200, height: 24)
         settings.isBordered = false
         settings.font = .systemFont(ofSize: 11)
         settings.contentTintColor = .controlAccentColor
         settings.target = self
         settings.action = #selector(openNotificationSettings)
+        settings.sizeToFit()
+        settings.frame = NSRect(x: frame.width - 26 - settings.frame.width, y: 7,
+                                 width: settings.frame.width, height: 22)
         settings.isHidden = true
         content.addSubview(settings)
+        ring.frame = NSRect(x: 26, y: 8, width: settings.frame.minX - 42, height: 20)
+        ring.font = hint.font
+        ring.textColor = .secondaryLabelColor
+        ring.isHidden = true
+        ring.setAccessibilityLabel("When the timer rings")
+        content.addSubview(ring)
         window.center()
     }
 
@@ -147,7 +156,7 @@ import UserNotifications
         if active != nil || pendingID != nil { stop(); return }
         let input = entry.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let seconds = DurationParser.seconds(input) else {
-            hint.stringValue = "Try 10m, 90s or 1h 30m. A number alone means minutes."
+            hint.stringValue = "Try 10m, 90s, 1h 30m or 8:30. A number alone means minutes."
             return
         }
         let id = UUID().uuidString
@@ -169,13 +178,16 @@ import UserNotifications
                     window.makeKeyAndOrderFront(nil)
                     return
                 }
-                let timer = ActiveTimer(id: id, deadline: Date().addingTimeInterval(seconds), input: input)
+                let fired = Date()
+                let interval = DurationParser.seconds(input, now: fired) ?? seconds
+                let timer = ActiveTimer(id: id, deadline: fired.addingTimeInterval(interval), input: input)
                 let content = UNMutableNotificationContent()
                 content.title = "Time's up"
-                content.body = "Your \(input) timer has finished."
+                content.body = input.contains(":") ? "It is \(clockTime(timer.deadline))."
+                                                     : "Your \(input) timer has finished."
                 content.sound = .default
                 let request = UNNotificationRequest(identifier: id, content: content,
-                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false))
+                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false))
                 try await center.add(request)
                 guard generation == token else {
                     center.removePendingNotificationRequests(withIdentifiers: [id])
@@ -184,10 +196,7 @@ import UserNotifications
                 try store.save(timer)
                 active = timer
                 pendingID = nil
-                entry.isHidden = true
-                clock.isHidden = false
-                title.stringValue = "\(input) timer"
-                hint.stringValue = "Enter to stop · Esc to hide"
+                present(timer)
                 let notificationSettings = await center.notificationSettings()
                 if generation == token && active != nil && notificationSettings.soundSetting != .enabled {
                     hint.stringValue = "Enter to stop · Notification sound is disabled in macOS"
@@ -216,10 +225,20 @@ import UserNotifications
         catch { hint.stringValue = "Timer stopped. Could not clear its saved state." }
     }
 
+    private func present(_ timer: ActiveTimer) {
+        title.stringValue = timerHeading(timer.input, deadline: timer.deadline)
+        entry.isHidden = true
+        clock.isHidden = false
+        hint.stringValue = "Enter to stop · Esc to hide"
+        ring.stringValue = ringPhrase(timer.deadline)
+        ring.isHidden = false
+    }
+
     private func reset(_ message: String) {
         entry.isEnabled = true
         entry.isHidden = false
         clock.isHidden = true
+        ring.isHidden = true
         title.stringValue = "Timeglass"
         hint.stringValue = message
         settings.isHidden = true
@@ -230,6 +249,7 @@ import UserNotifications
         guard let timer = active else { return }
         let remaining = timer.remaining()
         clock.stringValue = countdown(remaining)
+        ring.stringValue = ringPhrase(timer.deadline)
         if remaining == 0 {
             active = nil
             try? store.save(nil)
@@ -252,10 +272,7 @@ import UserNotifications
             // Make Enter cancel the saved timer immediately, even while the
             // native notification service is still checking its pending list.
             active = timer
-            title.stringValue = "\(timer.input) timer"
-            entry.isHidden = true
-            clock.isHidden = false
-            hint.stringValue = "Enter to stop · Esc to hide"
+            present(timer)
             tick()
             Task { @MainActor in
                 let requests = await center.pendingNotificationRequests()

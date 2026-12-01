@@ -1,9 +1,10 @@
 import Foundation
 
 enum DurationParser {
-    static func seconds(_ input: String) -> TimeInterval? {
+    static func seconds(_ input: String, now: Date = Date(), calendar: Calendar = .current) -> TimeInterval? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !text.isEmpty else { return nil }
+        if text.contains(":") { return clockSeconds(text, now: now, calendar: calendar) }
         if let minutes = Double(text), minutes.isFinite {
             return valid(minutes * 60)
         }
@@ -27,9 +28,94 @@ enum DurationParser {
         return valid(total)
     }
 
+    // No am/pm means the sooner of the two, so 8:30 in the evening is 8:30 PM.
+    private static func clockSeconds(_ text: String, now: Date, calendar: Calendar) -> TimeInterval? {
+        let regex = try! NSRegularExpression(pattern: #"^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\s*([ap])\.?m?\.?)?$"#)
+        let source = text as NSString
+        guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: source.length)) else { return nil }
+        func piece(_ index: Int) -> String? {
+            let range = match.range(at: index)
+            return range.location == NSNotFound ? nil : source.substring(with: range)
+        }
+        guard let hour = piece(1).flatMap(Int.init),
+              let minute = piece(2).flatMap(Int.init),
+              (0...59).contains(minute) else { return nil }
+        let second = piece(3).flatMap(Int.init) ?? 0
+        guard (0...59).contains(second) else { return nil }
+        let hours: [Int]
+        if let meridiem = piece(4) {
+            guard (1...12).contains(hour) else { return nil }
+            if hour == 12 { hours = [meridiem == "a" ? 0 : 12] }
+            else { hours = [meridiem == "a" ? hour : hour + 12] }
+        } else if hour == 0 || (13...23).contains(hour) {
+            hours = [hour]
+        } else if (1...12).contains(hour) {
+            hours = [hour == 12 ? 0 : hour, hour == 12 ? 12 : hour + 12]
+        } else {
+            return nil
+        }
+        let deadlines = hours.compactMap {
+            nextDeadline(hour: $0, minute: minute, second: second, now: now, calendar: calendar)
+        }
+        guard let deadline = deadlines.min() else { return nil }
+        return valid(max(deadline.timeIntervalSince(now), 1))
+    }
+
+    private static func nextDeadline(hour: Int, minute: Int, second: Int, now: Date, calendar: Calendar) -> Date? {
+        var parts = calendar.dateComponents([.year, .month, .day], from: now)
+        parts.hour = hour
+        parts.minute = minute
+        parts.second = second
+        parts.nanosecond = 0
+        guard let today = calendar.date(from: parts) else { return nil }
+        if today.timeIntervalSince(now) > 0 { return today }
+        return calendar.date(byAdding: .day, value: 1, to: today)
+    }
+
     private static func valid(_ seconds: Double) -> Double? {
         seconds.isFinite && seconds >= 1 && seconds <= 365 * 86400 ? seconds : nil
     }
+}
+
+func ringPhrase(_ deadline: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+    let time = clockTime(deadline, calendar: calendar)
+    if calendar.isDate(deadline, inSameDayAs: now) { return "Will ring at \(time)" }
+    if isTomorrow(deadline, now: now, calendar: calendar) { return "Will ring tomorrow at \(time)" }
+    return "Will ring \(dayText(deadline, now: now, calendar: calendar)) at \(time)"
+}
+
+func timerHeading(_ input: String, deadline: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+    let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard text.contains(":") else { return "\(text) timer" }
+    let time = clockTime(deadline, calendar: calendar)
+    if calendar.isDate(deadline, inSameDayAs: now) { return "Until \(time)" }
+    if isTomorrow(deadline, now: now, calendar: calendar) { return "Until \(time) tomorrow" }
+    return "Until \(dayText(deadline, now: now, calendar: calendar)) at \(time)"
+}
+
+func clockTime(_ date: Date, calendar: Calendar = .current) -> String {
+    let formatter = DateFormatter()
+    formatter.calendar = calendar
+    formatter.timeZone = calendar.timeZone
+    formatter.locale = calendar.locale ?? .autoupdatingCurrent
+    formatter.dateStyle = .none
+    formatter.timeStyle = .short
+    return formatter.string(from: date)
+}
+
+private func isTomorrow(_ date: Date, now: Date, calendar: Calendar) -> Bool {
+    guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) else { return false }
+    return calendar.isDate(date, inSameDayAs: tomorrow)
+}
+
+private func dayText(_ date: Date, now: Date, calendar: Calendar) -> String {
+    let formatter = DateFormatter()
+    formatter.calendar = calendar
+    formatter.timeZone = calendar.timeZone
+    formatter.locale = calendar.locale ?? .autoupdatingCurrent
+    let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+    formatter.setLocalizedDateFormatFromTemplate(sameYear ? "MMMd" : "yMMMd")
+    return formatter.string(from: date)
 }
 
 struct ActiveTimer: Codable, Equatable {

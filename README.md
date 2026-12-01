@@ -7,14 +7,18 @@ A small native macOS timer with the same glass styling as Clipglass.
 ![Timeglass with a ten-minute duration ready to start](docs/timeglass.png)
 
 1. Open Timeglass.
-2. Type `10m` and press **Enter**.
+2. Type `10m` or `8:30` and press **Enter**.
 3. Press **Enter** again while Timeglass is focused to stop.
 
 **Escape** hides the window without stopping the timer. Click its Dock icon or
 launch Timeglass again to see the countdown. Only one timer runs at a time.
+While a timer runs, the bottom line says when it will ring.
 
 Durations include `90s`, `10m`, `1h` and `1h 30m`. A bare number means minutes.
 Decimals work too: `1.5m` is 90 seconds. Durations range from one second to one year.
+
+A clock time rings at that time. `8:30` means the next 8:30, so in the evening
+it is 8:30 PM. `8:30am`, `8:30pm` and `20:30` pick one. `8:30:15` includes seconds.
 
 ## Notifications
 

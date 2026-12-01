@@ -2,8 +2,9 @@
 
 ## Model checks
 
-`sh scripts/test.sh` checks valid and malformed durations, bounds, countdown
-formatting, wall-clock expiry, persistence, and removal of cancelled state.
+`sh scripts/test.sh` checks valid and malformed durations, clock times, ring-time
+wording, bounds, countdown formatting, wall-clock expiry, persistence, and
+removal of cancelled state.
 The test store is a unique temporary directory, not the user's app data.
 
 ## Native checks (2026-11-25)
