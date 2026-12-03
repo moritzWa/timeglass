@@ -7,7 +7,8 @@ import Foundation
         for (input, expected) in valid { precondition(DurationParser.seconds(input) == expected, input) }
         for input in ["", "0", "0s", "-1m", "0.1s", "10mx", "abc10m", "1m 2m", "inf", "nan",
                       "999999999999999999h", "8:60", "8:30m", "25:00", "24:00", "13:30pm", "0:30am",
-                      "8::30", "8:30xm"] {
+                      "8::30", "8:30xm", "13pm call", "0am call", "2:60pm call", "2pmcall",
+                      "2 call", "10m call", "24:00 call", "2:30:60pm call"] {
             precondition(DurationParser.seconds(input) == nil, "Must reject: \(input)")
         }
 
@@ -39,6 +40,30 @@ import Foundation
         fires("12:00", date(2026, 12, 1, 0, 0, calendar: calendar))
         fires("12:00pm", date(2026, 12, 1, 12, 0, calendar: calendar))
         fires("0:30", date(2026, 12, 1, 0, 30, calendar: calendar))
+        fires("2pm alhay call", date(2026, 12, 1, 14, 0, calendar: calendar))
+        fires("2 PM", date(2026, 12, 1, 14, 0, calendar: calendar))
+        fires("2:15pm Alhay Call", date(2026, 12, 1, 14, 15, calendar: calendar))
+        fires("2:15:30 p.m. Alhay Call", date(2026, 12, 1, 14, 15, 30, calendar: calendar))
+        fires("20:30 Alhay Call", tonight)
+        fires("8:30 Alhay Call", tonight)
+        fires("12am midnight", date(2026, 12, 1, 0, 0, calendar: calendar))
+        fires("12pm lunch", date(2026, 12, 1, 12, 0, calendar: calendar))
+        precondition(DurationParser.seconds("2pm call", now: date(2026, 12, 1, 14, 0, calendar: calendar), calendar: calendar) == 86400)
+        precondition(DurationParser.seconds("2pm call", now: date(2026, 12, 1, 13, 0, calendar: calendar), calendar: calendar) == 3600)
+        let label = "AlHay  Call: Zoë & 李 📞"
+        precondition(ClockInput.parse("  2 PM \(label)  ")?.label == label)
+        precondition(timerHeading("2pm \(label)", deadline: tonight, now: evening, calendar: calendar) == label)
+        precondition(timerHeading("8pm", deadline: tonight, now: evening, calendar: calendar) == "Until 8:30\u{202F}PM")
+
+        func localDeadline(_ input: String, after now: Date) -> Date {
+            now.addingTimeInterval(DurationParser.seconds(input, now: now, calendar: calendar)!)
+        }
+        // Tomorrow stays at the requested local time across both DST changes.
+        precondition(localDeadline("2pm call", after: date(2026, 3, 7, 15, 0, calendar: calendar)) == date(2026, 3, 8, 14, 0, calendar: calendar))
+        precondition(localDeadline("2pm call", after: date(2026, 10, 31, 15, 0, calendar: calendar)) == date(2026, 11, 1, 14, 0, calendar: calendar))
+        precondition(localDeadline("2:30am call", after: date(2026, 3, 7, 15, 0, calendar: calendar)) == date(2026, 3, 8, 3, 30, calendar: calendar))
+        let fallMorning = date(2026, 11, 1, 0, 30, calendar: calendar)
+        precondition(localDeadline("1:30am call", after: fallMorning).timeIntervalSince(fallMorning) == 3600)
         let morning = date(2026, 11, 30, 8, 0, calendar: calendar)
         let morningSeconds = DurationParser.seconds("8:30", now: morning, calendar: calendar)
         precondition(morningSeconds == 30 * 60, "Morning 8:30 must be 8:30 AM, not PM")
@@ -78,6 +103,18 @@ import Foundation
         try store.save(timer)
         let loaded = try store.load()
         precondition(loaded == timer)
+        let labeled = ActiveTimer(id: "synthetic-label", deadline: tonight, input: "2pm \(label)", label: label)
+        try store.save(labeled)
+        let restored = try store.load()
+        precondition(restored == labeled)
+        precondition(restored?.notificationBody(calendar: calendar) == label)
+        precondition(timer.notificationBody(calendar: calendar) == "Your 10m timer has finished.")
+        let clockTimer = ActiveTimer(id: "synthetic-clock", deadline: tonight, input: "8pm")
+        precondition(clockTimer.notificationBody(calendar: calendar) == "It is 8:30\u{202F}PM.")
+        // Files written before labels existed still decode.
+        let legacy = Data(#"{"id":"old","deadline":1000,"input":"10m"}"#.utf8)
+        let legacyTimer = try JSONDecoder().decode(ActiveTimer.self, from: legacy)
+        precondition(legacyTimer.label == nil && legacyTimer.input == "10m")
         try store.save(nil)
         let stopped = try store.load()
         precondition(stopped == nil)

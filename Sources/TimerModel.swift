@@ -1,10 +1,27 @@
 import Foundation
 
+// Only the clock prefix is normalized. Keep the user's description verbatim.
+struct ClockInput {
+    let time: String
+    let label: String?
+
+    static func parse(_ input: String) -> ClockInput? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let regex = try! NSRegularExpression(pattern: #"^(\d{1,2}(?::\d{1,2}(?::\d{1,2})?)?(?:\s*[ap]\.?m?\.?)?)(?:\s+(.+))?$"#, options: [.caseInsensitive])
+        let source = text as NSString
+        guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: source.length)) else { return nil }
+        let time = source.substring(with: match.range(at: 1)).lowercased()
+        guard time.contains(":") || time.contains("a") || time.contains("p") else { return nil }
+        let range = match.range(at: 2)
+        return ClockInput(time: time, label: range.location == NSNotFound ? nil : source.substring(with: range))
+    }
+}
+
 enum DurationParser {
     static func seconds(_ input: String, now: Date = Date(), calendar: Calendar = .current) -> TimeInterval? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !text.isEmpty else { return nil }
-        if text.contains(":") { return clockSeconds(text, now: now, calendar: calendar) }
+        if let clock = ClockInput.parse(input) { return clockSeconds(clock.time, now: now, calendar: calendar) }
         if let minutes = Double(text), minutes.isFinite {
             return valid(minutes * 60)
         }
@@ -30,7 +47,7 @@ enum DurationParser {
 
     // No am/pm means the sooner of the two, so 8:30 in the evening is 8:30 PM.
     private static func clockSeconds(_ text: String, now: Date, calendar: Calendar) -> TimeInterval? {
-        let regex = try! NSRegularExpression(pattern: #"^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\s*([ap])\.?m?\.?)?$"#)
+        let regex = try! NSRegularExpression(pattern: #"^(\d{1,2})(?::(\d{1,2})(?::(\d{1,2}))?)?(?:\s*([ap])\.?m?\.?)?$"#)
         let source = text as NSString
         guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: source.length)) else { return nil }
         func piece(_ index: Int) -> String? {
@@ -38,7 +55,7 @@ enum DurationParser {
             return range.location == NSNotFound ? nil : source.substring(with: range)
         }
         guard let hour = piece(1).flatMap(Int.init),
-              let minute = piece(2).flatMap(Int.init),
+              let minute = Int(piece(2) ?? "0"),
               (0...59).contains(minute) else { return nil }
         let second = piece(3).flatMap(Int.init) ?? 0
         guard (0...59).contains(second) else { return nil }
@@ -62,14 +79,10 @@ enum DurationParser {
     }
 
     private static func nextDeadline(hour: Int, minute: Int, second: Int, now: Date, calendar: Calendar) -> Date? {
-        var parts = calendar.dateComponents([.year, .month, .day], from: now)
-        parts.hour = hour
-        parts.minute = minute
-        parts.second = second
-        parts.nanosecond = 0
-        guard let today = calendar.date(from: parts) else { return nil }
-        if today.timeIntervalSince(now) > 0 { return today }
-        return calendar.date(byAdding: .day, value: 1, to: today)
+        // Match local clock components on the next day, not a fixed 24-hour offset.
+        // A missing spring-forward time keeps its minutes (2:30 becomes 3:30).
+        calendar.nextDate(after: now, matching: DateComponents(hour: hour, minute: minute, second: second),
+                          matchingPolicy: .nextTimePreservingSmallerComponents, repeatedTimePolicy: .first)
     }
 
     private static func valid(_ seconds: Double) -> Double? {
@@ -86,7 +99,8 @@ func ringPhrase(_ deadline: Date, now: Date = Date(), calendar: Calendar = .curr
 
 func timerHeading(_ input: String, deadline: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
     let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard text.contains(":") else { return "\(text) timer" }
+    guard let clock = ClockInput.parse(text) else { return "\(text) timer" }
+    if let label = clock.label { return label }
     let time = clockTime(deadline, calendar: calendar)
     if calendar.isDate(deadline, inSameDayAs: now) { return "Until \(time)" }
     if isTomorrow(deadline, now: now, calendar: calendar) { return "Until \(time) tomorrow" }
@@ -122,6 +136,13 @@ struct ActiveTimer: Codable, Equatable {
     let id: String
     let deadline: Date
     let input: String
+    var label: String? = nil
+
+    func notificationBody(calendar: Calendar = .current) -> String {
+        if let label = label ?? ClockInput.parse(input)?.label { return label }
+        return ClockInput.parse(input) != nil ? "It is \(clockTime(deadline, calendar: calendar))."
+                                              : "Your \(input) timer has finished."
+    }
 
     func remaining(at date: Date = Date()) -> Int {
         max(0, Int(ceil(deadline.timeIntervalSince(date))))

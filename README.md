@@ -19,6 +19,15 @@ Decimals work too: `1.5m` is 90 seconds. Durations range from one second to one 
 
 A clock time rings at that time. `8:30` means the next 8:30, so in the evening
 it is 8:30 PM. `8:30am`, `8:30pm` and `20:30` pick one. `8:30:15` includes seconds.
+Hours alone work with am/pm: `2pm`, `2 PM` or `12am`. Add a description after
+any clock time, such as `2pm alhay call`, `2:15pm Alhay call` or `14:15 Alhay call`.
+The bottom line previews when it will ring and the description before you press
+Enter. The description keeps its spelling, appears above the countdown and is
+used in the notification, with the same default notification sound as timers.
+A time that has passed uses its next occurrence in your local time zone.
+Across daylight saving changes it keeps the local clock time. A missing
+spring-forward time keeps its minutes (`2:30am` becomes `3:30am`); a repeated
+fall-back time uses its first occurrence. Parsing is local, without a model or network call.
 
 ## Notifications
 
@@ -74,7 +83,7 @@ The editable icon is `assets/Timeglass.svg`. Rebuild it with
 ## Local state and diagnostics
 
 One small file, `~/Library/Application Support/Timeglass/timer.json`, records the
-current timer's deadline, input and notification identifier. Stopping or finishing
+current timer's deadline, input, description and notification identifier. Stopping or finishing
 the timer removes it. There is no history, telemetry or clipboard access.
 
 To inspect notification authorization and pending/delivered counts without

@@ -14,7 +14,7 @@ import UserNotifications
     override var canBecomeMain: Bool { true }
 }
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, UNUserNotificationCenterDelegate {
     private var window: TimerWindow!
     private let entry = NSTextField()
     private let title = NSTextField(labelWithString: "Timeglass")
@@ -77,12 +77,13 @@ import UserNotifications
         content.addSubview(title)
         entry.frame = NSRect(x: 24, y: 75, width: 432, height: 57)
         entry.font = .systemFont(ofSize: 42, weight: .regular)
-        entry.placeholderString = "10m or 8:30"
+        entry.placeholderString = "10m or 2pm call"
+        entry.delegate = self
         entry.isBordered = false
         entry.drawsBackground = false
         entry.focusRingType = .none
         entry.cell?.isScrollable = true
-        entry.setAccessibilityLabel("Timer duration or clock time")
+        entry.setAccessibilityLabel("Timer duration or clock time and description")
         content.addSubview(entry)
         clock.frame = entry.frame
         clock.font = .monospacedDigitSystemFont(ofSize: 44, weight: .regular)
@@ -107,6 +108,7 @@ import UserNotifications
         ring.font = hint.font
         ring.textColor = .secondaryLabelColor
         ring.isHidden = true
+        ring.lineBreakMode = .byTruncatingTail
         ring.setAccessibilityLabel("When the timer rings")
         content.addSubview(ring)
         window.center()
@@ -152,11 +154,28 @@ import UserNotifications
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
     }
 
+    func controlTextDidChange(_ notification: Notification) {
+        guard active == nil, pendingID == nil else { return }
+        let now = Date()
+        let input = entry.stringValue
+        guard let clock = ClockInput.parse(input),
+              let seconds = DurationParser.seconds(input, now: now) else {
+            ring.isHidden = true
+            hint.stringValue = "Enter to start · Esc to hide"
+            return
+        }
+        let phrase = ringPhrase(now.addingTimeInterval(seconds), now: now)
+        ring.stringValue = clock.label.map { "\(phrase) · \($0)" } ?? phrase
+        ring.toolTip = ring.stringValue
+        ring.isHidden = false
+        hint.stringValue = "Enter to start · Esc to hide"
+    }
+
     private func toggleTimer() {
         if active != nil || pendingID != nil { stop(); return }
         let input = entry.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let seconds = DurationParser.seconds(input) else {
-            hint.stringValue = "Try 10m, 90s, 1h 30m or 8:30. A number alone means minutes."
+            hint.stringValue = "Try 10m, 1h 30m, 8:30 or 2pm call. A number means minutes."
             return
         }
         let id = UUID().uuidString
@@ -180,11 +199,11 @@ import UserNotifications
                 }
                 let fired = Date()
                 let interval = DurationParser.seconds(input, now: fired) ?? seconds
-                let timer = ActiveTimer(id: id, deadline: fired.addingTimeInterval(interval), input: input)
+                let timer = ActiveTimer(id: id, deadline: fired.addingTimeInterval(interval), input: input,
+                                        label: ClockInput.parse(input)?.label)
                 let content = UNMutableNotificationContent()
                 content.title = "Time's up"
-                content.body = input.contains(":") ? "It is \(clockTime(timer.deadline))."
-                                                     : "Your \(input) timer has finished."
+                content.body = timer.notificationBody()
                 content.sound = .default
                 let request = UNNotificationRequest(identifier: id, content: content,
                     trigger: UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false))
@@ -227,6 +246,7 @@ import UserNotifications
 
     private func present(_ timer: ActiveTimer) {
         title.stringValue = timerHeading(timer.input, deadline: timer.deadline)
+        title.toolTip = title.stringValue
         entry.isHidden = true
         clock.isHidden = false
         hint.stringValue = "Enter to stop · Esc to hide"
