@@ -11,4 +11,5 @@ if [ "$#" -gt 0 ]; then
     esac
 fi
 xcrun swiftc -parse-as-library -swift-version 6 -target arm64-apple-macosx26.0 \
-  "$optimization" "$root/Sources/TimerModel.swift" "$root/Sources/App.swift" -o "$root/build/timeglass"
+  "$optimization" "$root/Sources/TimerModel.swift" "$root/Sources/AlarmNotification.swift" \
+  "$root/Sources/App.swift" -o "$root/build/timeglass"

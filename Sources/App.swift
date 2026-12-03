@@ -201,10 +201,7 @@ import UserNotifications
                 let interval = DurationParser.seconds(input, now: fired) ?? seconds
                 let timer = ActiveTimer(id: id, deadline: fired.addingTimeInterval(interval), input: input,
                                         label: ClockInput.parse(input)?.label)
-                let content = UNMutableNotificationContent()
-                content.title = "Time's up"
-                content.body = timer.notificationBody()
-                content.sound = .default
+                let content = alarmNotificationContent(for: timer)
                 let request = UNNotificationRequest(identifier: id, content: content,
                     trigger: UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false))
                 try await center.add(request)
