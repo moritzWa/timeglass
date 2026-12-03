@@ -1,5 +1,13 @@
 import Foundation
 
+struct StartupOptions {
+    let showsWindow: Bool
+
+    init(arguments: [String]) {
+        showsWindow = !arguments.contains("--background")
+    }
+}
+
 // Only the clock prefix is normalized. Keep the user's description verbatim.
 struct ClockInput {
     let time: String

@@ -93,6 +93,10 @@ starting a timer:
 /Applications/Timeglass.app/Contents/MacOS/timeglass --notification-status
 ```
 
+To start without showing or activating the panel, use
+`open -g -a /Applications/Timeglass.app --args --background`. Saved timers and
+notifications still work. Clicking its Dock icon shows the panel normally.
+
 Model tests cover duration validation, countdown formatting, elapsed deadlines,
 state round-trips and clearing stopped timers. Native checks run in a muted
 macOS VM, never through sound playback on the user's desktop.

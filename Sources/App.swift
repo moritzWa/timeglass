@@ -48,7 +48,7 @@ import UserNotifications
             if modifiers.isEmpty && event.keyCode == 53 { self.window.orderOut(nil); return nil }
             return event
         }
-        showWindow()
+        if StartupOptions(arguments: CommandLine.arguments).showsWindow { showWindow() }
         restore()
     }
 

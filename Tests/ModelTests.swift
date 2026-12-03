@@ -2,6 +2,9 @@ import Foundation
 
 @main struct ModelTests {
     static func main() throws {
+        precondition(StartupOptions(arguments: ["timeglass"]).showsWindow)
+        precondition(!StartupOptions(arguments: ["timeglass", "--background"]).showsWindow)
+        precondition(StartupOptions(arguments: ["timeglass", "--background-other"]).showsWindow)
         let valid: [(String, Double)] = [("10m", 600), ("90s", 90), ("1h 30m", 5400),
             ("1h30m15s", 5415), (" 10M ", 600), ("10", 600), ("1.5m", 90), ("1s", 1), ("42", 2520)]
         for (input, expected) in valid { precondition(DurationParser.seconds(input) == expected, input) }
