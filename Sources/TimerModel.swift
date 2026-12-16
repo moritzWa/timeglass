@@ -146,6 +146,11 @@ struct ActiveTimer: Codable, Equatable {
     let input: String
     var label: String? = nil
 
+    func alarmHeading(calendar: Calendar = .current) -> String {
+        if let label = label ?? ClockInput.parse(input)?.label { return label }
+        return ClockInput.parse(input) != nil ? "\(clockTime(deadline, calendar: calendar)) alarm" : "\(input) timer"
+    }
+
     func notificationBody(calendar: Calendar = .current) -> String {
         if let label = label ?? ClockInput.parse(input)?.label { return label }
         return ClockInput.parse(input) != nil ? "It is \(clockTime(deadline, calendar: calendar))."

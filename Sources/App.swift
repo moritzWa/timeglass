@@ -1,4 +1,5 @@
 import AppKit
+import AVFAudio
 import UserNotifications
 
 // Match Clipglass's native AppKit glass, 26pt corners, light veil and typography.
@@ -9,7 +10,7 @@ import UserNotifications
     }
 }
 
-@MainActor final class TimerWindow: NSWindow {
+@MainActor final class TimerWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 }
@@ -22,13 +23,24 @@ import UserNotifications
     private let ring = NSTextField(labelWithString: "")
     private let hint = NSTextField(labelWithString: "Enter to start · Esc to hide")
     private let settings = NSButton(title: "Notification settings…", target: nil, action: nil)
+    private let dismiss = NSButton(title: "Dismiss", target: nil, action: nil)
     private let center = UNUserNotificationCenter.current()
+    #if TIMEGLASS_VM_TEST
+    // Isolate saved state without changing HOME, which also redirects macOS
+    // audio and notification service preferences in native GUI tests.
+    private let store = TimerStore(url: URL(fileURLWithPath: ProcessInfo.processInfo.environment["TIMEGLASS_TEST_STATE"]!))
+    #else
     private let store = TimerStore()
+    #endif
     private var active: ActiveTimer?
     private var pendingID: String?
     private var generation = UUID()
     private var pulse: Timer?
     private var keys: Any?
+    private var ringingID: String?
+    private var ringingSince: TimeInterval = 0
+    private var alarmSound: AVAudioPlayer?
+    private var attentionRequest: Int?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         center.delegate = self
@@ -42,10 +54,15 @@ import UserNotifications
             guard let self, event.window === self.window else { return event }
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
             if modifiers.isEmpty && (event.keyCode == 36 || event.keyCode == 76) {
-                if !event.isARepeat { self.toggleTimer() }
+                if !event.isARepeat { self.toggleTimer(eventTime: event.timestamp) }
                 return nil
             }
-            if modifiers.isEmpty && event.keyCode == 53 { self.window.orderOut(nil); return nil }
+            if modifiers.isEmpty && event.keyCode == 53 {
+                if self.ringingID != nil {
+                    if !event.isARepeat && event.timestamp > self.ringingSince { self.stop() }
+                } else { self.window.orderOut(nil) }
+                return nil
+            }
             return event
         }
         if StartupOptions(arguments: CommandLine.arguments).showsWindow { showWindow() }
@@ -54,7 +71,13 @@ import UserNotifications
 
     private func makeWindow() {
         let frame = NSRect(x: 0, y: 0, width: 480, height: 198)
-        window = TimerWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        // A nonactivating panel can join another app’s fullscreen Space. A
+        // regular NSWindow remains behind it even with fullScreenAuxiliary.
+        window = TimerWindow(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.hidesOnDeactivate = false
+        window.becomesKeyOnlyIfNeeded = false
+        window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.title = "Timeglass"
         window.delegate = self
         window.isReleasedWhenClosed = false
@@ -111,6 +134,15 @@ import UserNotifications
         ring.lineBreakMode = .byTruncatingTail
         ring.setAccessibilityLabel("When the timer rings")
         content.addSubview(ring)
+        // Centered away from the glass corners; no nested corner intersection.
+        dismiss.frame = NSRect(x: 160, y: 25, width: 160, height: 34)
+        dismiss.bezelStyle = .rounded
+        dismiss.keyEquivalent = "\r"
+        dismiss.target = self
+        dismiss.action = #selector(dismissAlarm)
+        dismiss.setAccessibilityLabel("Dismiss alarm")
+        dismiss.isHidden = true
+        content.addSubview(dismiss)
         window.center()
     }
 
@@ -135,8 +167,8 @@ import UserNotifications
     }
 
     @objc func showWindow() {
-        window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
         if active == nil && pendingID == nil { window.makeFirstResponder(entry) }
         tick()
     }
@@ -146,8 +178,14 @@ import UserNotifications
         return false
     }
 
-    func windowShouldClose(_ sender: NSWindow) -> Bool { window.orderOut(nil); return false }
-    func windowDidResignKey(_ notification: Notification) { window.orderOut(nil) }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if ringingID != nil { stop() }
+        window.orderOut(nil)
+        return false
+    }
+    func windowDidResignKey(_ notification: Notification) {
+        if ringingID == nil { window.orderOut(nil) }
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     @objc private func openNotificationSettings() {
@@ -171,7 +209,12 @@ import UserNotifications
         hint.stringValue = "Enter to start · Esc to hide"
     }
 
-    private func toggleTimer() {
+    private func toggleTimer(eventTime: TimeInterval) {
+        if ringingID != nil {
+            if eventTime > ringingSince { stop() }
+            return
+        }
+        if let timer = active, timer.remaining() == 0 { beginRinging(timer); return }
         if active != nil || pendingID != nil { stop(); return }
         let input = entry.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let seconds = DurationParser.seconds(input) else {
@@ -181,56 +224,52 @@ import UserNotifications
         let id = UUID().uuidString
         let token = UUID()
         generation = token
+        let fired = Date()
+        let interval = DurationParser.seconds(input, now: fired) ?? seconds
+        let timer = ActiveTimer(id: id, deadline: fired.addingTimeInterval(interval), input: input,
+                                label: ClockInput.parse(input)?.label)
+        do { try store.save(timer) }
+        catch {
+            hint.stringValue = "Could not start timer: \(error.localizedDescription)"
+            return
+        }
+        // Start locally before asking about optional backup notifications.
+        active = timer
         pendingID = id
         entry.isEnabled = false
-        hint.stringValue = "Preparing timer… Enter to cancel"
         settings.isHidden = true
+        present(timer)
+        tick()
         Task { @MainActor in
-            do {
-                let allowed = try await center.requestAuthorization(options: [.alert, .sound])
-                guard generation == token else { return }
-                guard allowed else {
-                    pendingID = nil
-                    entry.isEnabled = true
-                    hint.stringValue = "Allow notifications in macOS to start a timer."
-                    settings.isHidden = false
-                    window.makeKeyAndOrderFront(nil)
-                    return
-                }
-                let fired = Date()
-                let interval = DurationParser.seconds(input, now: fired) ?? seconds
-                let timer = ActiveTimer(id: id, deadline: fired.addingTimeInterval(interval), input: input,
-                                        label: ClockInput.parse(input)?.label)
-                let content = alarmNotificationContent(for: timer)
-                let request = UNNotificationRequest(identifier: id, content: content,
-                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false))
-                try await center.add(request)
-                guard generation == token else {
-                    center.removePendingNotificationRequests(withIdentifiers: [id])
-                    return
-                }
-                try store.save(timer)
-                active = timer
-                pendingID = nil
-                present(timer)
-                let notificationSettings = await center.notificationSettings()
-                if generation == token && active != nil && notificationSettings.soundSetting != .enabled {
-                    hint.stringValue = "Enter to stop · Notification sound is disabled in macOS"
-                    settings.isHidden = false
-                }
-                tick()
-            } catch {
+            let allowed = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+            guard generation == token, active?.id == id else { return }
+            if ringingID != nil { pendingID = nil; return }
+            var backupAvailable = false
+            if allowed, timer.remaining() > 0 {
+                let request = UNNotificationRequest(identifier: id, content: alarmNotificationContent(for: timer),
+                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(timer.deadline.timeIntervalSinceNow, 1), repeats: false))
+                do { try await center.add(request); backupAvailable = true }
+                catch { /* The local alarm remains active. */ }
+            }
+            guard generation == token, active?.id == id else {
                 center.removePendingNotificationRequests(withIdentifiers: [id])
-                guard generation == token else { return }
-                pendingID = nil
-                entry.isEnabled = true
-                hint.stringValue = "Could not start timer: \(error.localizedDescription)"
+                return
+            }
+            pendingID = nil
+            if !backupAvailable && ringingID == nil {
+                hint.stringValue = "Enter to stop · Backup notifications unavailable"
+                settings.isHidden = false
             }
         }
     }
 
     private func stop() {
         generation = UUID()
+        alarmSound?.stop()
+        alarmSound = nil
+        ringingID = nil
+        if let request = attentionRequest { NSApp.cancelUserAttentionRequest(request) }
+        attentionRequest = nil
         let ids = [active?.id, pendingID].compactMap { $0 }
         center.removePendingNotificationRequests(withIdentifiers: ids)
         center.removeDeliveredNotifications(withIdentifiers: ids)
@@ -241,7 +280,51 @@ import UserNotifications
         catch { hint.stringValue = "Timer stopped. Could not clear its saved state." }
     }
 
+    @objc private func dismissAlarm() { stop() }
+
+    private func beginRinging(_ timer: ActiveTimer) {
+        guard ringingID != timer.id else { return }
+        // showWindow calls tick again. Establish ownership before presenting.
+        ringingID = timer.id
+        ringingSince = ProcessInfo.processInfo.systemUptime
+        title.stringValue = timer.alarmHeading()
+        title.toolTip = title.stringValue
+        entry.isHidden = true
+        clock.font = .systemFont(ofSize: 42, weight: .regular)
+        clock.stringValue = "Time’s up"
+        clock.isHidden = false
+        clock.setAccessibilityLabel("Alarm status")
+        ring.isHidden = true
+        hint.isHidden = true
+        settings.isHidden = true
+        dismiss.isHidden = false
+        // Own the playback buffer instead of a cached system alert sound.
+        // The alarm must keep looping when a backup notification is delivered.
+        for name in ["Sosumi", "Glass"] {
+            if let sound = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: "/System/Library/Sounds/\(name).aiff")) {
+                alarmSound = sound
+                break
+            }
+        }
+        alarmSound?.numberOfLoops = -1
+        alarmSound?.volume = 1
+        if alarmSound?.play() != true {
+            hint.stringValue = "Alarm sound unavailable"
+            hint.isHidden = false
+            hint.frame.origin.y = 5
+        }
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.level = .floating
+        window.center()
+        showWindow()
+        window.makeFirstResponder(dismiss)
+        window.orderFrontRegardless()
+        attentionRequest = NSApp.requestUserAttention(.criticalRequest)
+    }
+
     private func present(_ timer: ActiveTimer) {
+        clock.font = .monospacedDigitSystemFont(ofSize: 44, weight: .regular)
+        clock.setAccessibilityLabel("Time remaining")
         title.stringValue = timerHeading(timer.input, deadline: timer.deadline)
         title.toolTip = title.stringValue
         entry.isHidden = true
@@ -252,6 +335,9 @@ import UserNotifications
     }
 
     private func reset(_ message: String) {
+        dismiss.isHidden = true
+        hint.isHidden = false
+        hint.frame.origin.y = 30
         entry.isEnabled = true
         entry.isHidden = false
         clock.isHidden = true
@@ -264,15 +350,12 @@ import UserNotifications
 
     private func tick() {
         guard let timer = active else { return }
+        if ringingID == timer.id { return }
         let remaining = timer.remaining()
         clock.stringValue = countdown(remaining)
         ring.stringValue = ringPhrase(timer.deadline)
         if remaining == 0 {
-            active = nil
-            try? store.save(nil)
-            reset("Time's up · Enter to start again")
-            // macOS delivers the scheduled notification and sound, even if the
-            // panel is hidden or the process was quit. Never play a second sound.
+            beginRinging(timer)
         }
     }
 
@@ -280,11 +363,6 @@ import UserNotifications
         do {
             guard let timer = try store.load() else { return }
             entry.stringValue = timer.input
-            guard timer.remaining() > 0 else {
-                try store.save(nil)
-                hint.stringValue = "Time's up · Enter to start again"
-                return
-            }
             let token = generation
             // Make Enter cancel the saved timer immediately, even while the
             // native notification service is still checking its pending list.
@@ -293,11 +371,12 @@ import UserNotifications
             tick()
             Task { @MainActor in
                 let requests = await center.pendingNotificationRequests()
-                guard generation == token, active?.id == timer.id else { return }
-                if !requests.contains(where: { $0.identifier == timer.id }) {
-                    active = nil
-                    try? store.save(nil)
-                    reset("Enter to start · Esc to hide")
+                guard generation == token, active?.id == timer.id, ringingID == nil else { return }
+                if !requests.contains(where: { $0.identifier == timer.id }), timer.remaining() > 0 {
+                    let request = UNNotificationRequest(identifier: timer.id, content: alarmNotificationContent(for: timer),
+                        trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(timer.deadline.timeIntervalSinceNow, 1), repeats: false))
+                    try? await center.add(request)
+                    if generation != token { center.removePendingNotificationRequests(withIdentifiers: [timer.id]) }
                 }
             }
         } catch { hint.stringValue = "Could not restore the previous timer. Enter a new duration." }
@@ -306,7 +385,8 @@ import UserNotifications
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .list, .sound])
+        // The app owns the repeating sound. Keep the scheduled sound for quit fallback.
+        completionHandler([.banner, .list])
     }
 }
 

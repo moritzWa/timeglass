@@ -111,6 +111,12 @@ import Foundation
         let restored = try store.load()
         precondition(restored == labeled)
         precondition(restored?.notificationBody(calendar: calendar) == label)
+        precondition(restored?.alarmHeading(calendar: calendar) == label)
+        precondition(timer.alarmHeading(calendar: calendar) == "10m timer")
+        precondition(timer.remaining(at: now.addingTimeInterval(900)) == 0)
+        // Expiry does not discard the saved alarm: dismissal owns deletion.
+        let stillSaved = try store.load()
+        precondition(stillSaved == labeled)
         let alarmContent = alarmNotificationContent(for: restored!, calendar: calendar)
         precondition(alarmContent.title == "Time's up")
         precondition(alarmContent.body == label)
@@ -120,6 +126,9 @@ import Foundation
         precondition(durationContent.sound != nil)
         precondition(timer.notificationBody(calendar: calendar) == "Your 10m timer has finished.")
         let clockTimer = ActiveTimer(id: "synthetic-clock", deadline: tonight, input: "8pm")
+        precondition(clockTimer.alarmHeading(calendar: calendar) == "8:30\u{202F}PM alarm")
+        let legacyLabel = ActiveTimer(id: "legacy-label", deadline: tonight, input: "2pm \(label)")
+        precondition(legacyLabel.alarmHeading(calendar: calendar) == label)
         precondition(clockTimer.notificationBody(calendar: calendar) == "It is 8:30\u{202F}PM.")
         // Files written before labels existed still decode.
         let legacy = Data(#"{"id":"old","deadline":1000,"input":"10m"}"#.utf8)
