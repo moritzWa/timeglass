@@ -8,9 +8,9 @@ A small native macOS timer with the same glass styling as Clipglass.
 
 1. Open Timeglass.
 2. Type `10m` or `8:30` and press **Enter**.
-3. Press **Enter** again while Timeglass is focused to stop.
+3. Press **Enter** again while Timeglass is focused to stop the countdown.
 
-**Escape** hides the window without stopping the timer. Click its Dock icon or
+**Escape** hides a countdown without stopping it. Click its Dock icon or
 launch Timeglass again to see the countdown. Only one timer runs at a time.
 While a timer runs, the bottom line says when it will ring.
 
@@ -23,23 +23,33 @@ Hours alone work with am/pm: `2pm`, `2 PM` or `12am`. Add a description after
 any clock time, such as `2pm alhay call`, `2:15pm Alhay call` or `14:15 Alhay call`.
 The bottom line previews when it will ring and the description before you press
 Enter. The description keeps its spelling, appears above the countdown and is
-used in the notification, with the same default notification sound as timers.
+shown in the alarm popup and used in the backup notification.
 A time that has passed uses its next occurrence in your local time zone.
 Across daylight saving changes it keeps the local clock time. A missing
 spring-forward time keeps its minutes (`2:30am` becomes `3:30am`); a repeated
 fall-back time uses its first occurrence. Parsing is local, without a model or network call.
 
-## Notifications
+## Alarms
 
-Allow notifications when macOS asks on the first timer. macOS schedules the
+When time is up, Timeglass comes to the front and plays a repeating alarm. The
+window shows the meeting description and stays visible even if you switch apps.
+Click **Dismiss**, or press **Enter** or **Escape** while Timeglass is focused,
+to stop the sound. Holding a key down does not dismiss a newly raised alarm.
+
+Alarm audio uses your Mac's normal output volume and mute setting. Notification
+permission is not required for the local sound and popup. Keep Timeglass running
+for this alarm; hiding or closing its countdown window leaves it running.
+
+## Backup notifications
+
+Allow notifications when macOS asks on the first timer for a backup alert. macOS schedules the
 notification with its default notification sound. It can deliver the alert even
-after you quit Timeglass. Closing or hiding the window does not cancel it.
-Reopen Timeglass and press Enter to cancel a running timer.
+after you explicitly quit Timeglass, but the repeating sound and popup require
+the app to be running. Reopening an expired, undismissed alarm starts it ringing.
 
-Sound, Focus modes, and banner presentation follow macOS notification settings.
-If notification permission is denied, the app explains how to enable it rather
-than silently starting a timer that cannot alert you. If notification sound is
-disabled, it shows a warning and a link to notification settings.
+Backup sound, Focus modes, and banner presentation follow macOS notification
+settings. If permission is denied, the local alarm still works; the countdown
+shows that backup notifications are unavailable.
 
 The countdown uses a saved wall-clock deadline, so hiding the app or sleeping
 does not reset it. A sleeping Mac may show the notification when it wakes;
@@ -83,8 +93,9 @@ The editable icon is `assets/Timeglass.svg`. Rebuild it with
 ## Local state and diagnostics
 
 One small file, `~/Library/Application Support/Timeglass/timer.json`, records the
-current timer's deadline, input, description and notification identifier. Stopping or finishing
-the timer removes it. There is no history, telemetry or clipboard access.
+current timer's deadline, input, description and notification identifier. Stopping
+the countdown or dismissing its alarm removes it. There is no history, telemetry
+or clipboard access.
 
 To inspect notification authorization and pending/delivered counts without
 starting a timer:
